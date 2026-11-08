@@ -942,6 +942,7 @@
           - "'PostgresTooManyConnections' in (alerting_postgres.content | b64decode)"
           - "'PostgresDeadlocks' in (alerting_postgres.content | b64decode)"
           - "'PostgresSlowQueries' in (alerting_postgres.content | b64decode)"
+          - "'application_name!~\"pg_dump\"' in (alerting_postgres.content | b64decode)"
           - "'PostgresReplicationLag' in (alerting_postgres.content | b64decode)"
           - "'pg_stat_database_deadlocks{job=' in (alerting_postgres.content | b64decode)"
           - "'pg_stat_database_deadlocks_total' not in (alerting_postgres.content | b64decode)"

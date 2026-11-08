@@ -250,6 +250,7 @@ Prometheus health rules. PostgreSQL alerts are opt-in.
 | `horde_monitoring_horde_exporter_job_name` | `horde-exporter` | Prometheus job name used by application health alerts |
 | `horde_monitoring_prometheus_job_name` | `prometheus` | Prometheus self-scrape job name used by self-monitoring alerts |
 | `horde_monitoring_postgres_job_name` | `postgres` | Prometheus job name used by PostgreSQL alerts |
+| `horde_monitoring_postgres_long_tx_ignored_applications` | `[pg_dump]` | `application_name` values that `PostgresSlowQueries` and `HordePostgresLongRunningTx` ignore; a dump holds one transaction for its whole run |
 | `horde_monitoring_otlp_submit_fault_ratio` | `0.05` | Threshold (0..1) for `HordeSubmitFaultRate` (faulted/total) |
 | `horde_monitoring_otlp_submit_censored_per_sec` | `0.5` | Threshold for `HordeSubmitCensoredSpike` (absolute rate) |
 

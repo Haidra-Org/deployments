@@ -461,6 +461,13 @@ horde_monitoring_install_postgres_alerts: false
 # and does not require extend.query-path custom query files.
 horde_monitoring_require_postgres_tx_duration_metric: true
 
+# application_name values whose transactions the transaction-age alerts ignore
+# (PostgresSlowQueries, HordePostgresLongRunningTx), joined into one regex alternation.
+# pg_dump holds a single snapshot transaction for the whole dump by design, so
+# a scheduled backup would otherwise fire every run.
+horde_monitoring_postgres_long_tx_ignored_applications:
+  - pg_dump
+
 # ---------------------------------------------------------------------------
 # Loki (log aggregation — Docker-based, monolithic mode, S3-compatible storage)
 # ---------------------------------------------------------------------------

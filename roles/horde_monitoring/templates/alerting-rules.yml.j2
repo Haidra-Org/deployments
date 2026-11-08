@@ -863,7 +863,7 @@ groups:
         expr: >-
           pg_slow_queries{job="{{ horde_monitoring_postgres_job_name }}"} > 0
             or
-          pg_stat_activity_max_tx_duration{job="{{ horde_monitoring_postgres_job_name }}"} > 300
+          pg_stat_activity_max_tx_duration{job="{{ horde_monitoring_postgres_job_name }}"{% if horde_monitoring_postgres_long_tx_ignored_applications | length > 0 %},application_name!~"{{ horde_monitoring_postgres_long_tx_ignored_applications | join('|') }}"{% endif %}} > 300
         for: 5m
         labels:
           severity: warning
@@ -913,7 +913,8 @@ groups:
             pg_stat_activity_max_tx_duration{
               job="{{ horde_monitoring_postgres_job_name }}",
               datname=~"horde.*",
-              state=~"active|idle in transaction.*"
+              state=~"active|idle in transaction.*"{% if horde_monitoring_postgres_long_tx_ignored_applications | length > 0 %},
+              application_name!~"{{ horde_monitoring_postgres_long_tx_ignored_applications | join('|') }}"{% endif %}
             }
           ) > 600
         for: 5m
