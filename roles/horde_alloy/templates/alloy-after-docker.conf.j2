@@ -1,0 +1,5 @@
+# {{ ansible_managed }}
+# Order Alloy after Docker at boot: the local receivers bind to docker0's address
+# (horde_alloy_receiver_listen_address), which exists only once dockerd is up.
+[Unit]
+After=docker.service

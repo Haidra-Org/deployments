@@ -93,6 +93,17 @@ metrics_generator:
       dimensions: []
     span_metrics:
       dimensions: []
+{% if horde_monitoring_tempo_span_metrics_exclude_log_spans | bool %}
+      # Logfire exports every log record as a zero-length span whose name is the log message.
+      # Span metrics keyed on span_name would mint one series per distinct message (ids, user
+      # names, free text), so those spans are excluded from the generator; they stay in traces.
+      filter_policies:
+        - exclude:
+            match_type: strict
+            attributes:
+              - key: span.logfire.span_type
+                value: log
+{% endif %}
     local_blocks:
       filter_server_spans: false
       flush_to_storage: true

@@ -33,6 +33,9 @@ garage_s3_region: "garage"
 # Place on a dedicated volume/partition in production for isolation.
 garage_data_dir: "/var/lib/garage/data"
 garage_metadata_dir: "/var/lib/garage/meta"
+# Metadata durability controls; retain defaults for existing deployments.
+garage_metadata_fsync: false
+garage_metadata_auto_snapshot_interval: ""
 
 # Configuration and compose directories
 garage_config_dir: "/etc/garage"

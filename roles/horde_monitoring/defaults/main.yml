@@ -574,6 +574,9 @@ horde_monitoring_tempo_trace_retention: "168h"
 horde_monitoring_tempo_metrics_generator_enabled: true
 # Tenant ID used when the metrics generator writes to Mimir via remote_write.
 horde_monitoring_tempo_metrics_generator_tenant_id: "ai-horde-telemetry"
+# Exclude Logfire log-record spans (attribute logfire.span_type=log) from span metrics: their
+# span_name is the log message, which is unbounded and may carry user data. Traces keep them.
+horde_monitoring_tempo_span_metrics_exclude_log_spans: true
 # Processors to enable (service-graphs provides service map, span-metrics provides RED).
 horde_monitoring_tempo_metrics_generator_processors:
   - "service-graphs"

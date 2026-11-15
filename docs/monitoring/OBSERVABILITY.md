@@ -225,7 +225,7 @@ example supports per-host selection via `horde_host_metrics_source`:
 | ----------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | Metrics                 | `horde_alloy_collect_metrics`      | `horde_alloy_extra_scrape_targets`, `horde_alloy_external_labels`                                                           |
 | Logs                    | `horde_alloy_collect_logs`         | `horde_alloy_collect_journal`, `horde_alloy_collect_log_files`, `horde_alloy_collect_docker_logs`, `horde_alloy_log_labels` |
-| Traces                  | `horde_alloy_collect_traces`       | `horde_alloy_otlp_listen_address`, `horde_alloy_otlp_grpc_port`, `horde_alloy_otlp_http_port`                               |
+| Traces                  | `horde_alloy_collect_traces`       | `horde_alloy_receiver_listen_address` (docker0, else loopback), `horde_alloy_otlp_listen_address`, `horde_alloy_otlp_grpc_port`, `horde_alloy_otlp_http_port` |
 | OTLP metrics forwarding | `horde_alloy_forward_otlp_metrics` | `horde_alloy_otlp_metrics_tenant_id`                                                                                        |
 
 Role validation fails fast if enabled pipelines do not have endpoints, or if

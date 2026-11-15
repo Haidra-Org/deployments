@@ -41,6 +41,37 @@
   become: true
   notify: Restart alloy
 
+# Receivers bind to docker0's address by default (horde_alloy_receiver_listen_address),
+# which only exists once dockerd is up; see horde_alloy_start_after_docker.
+- name: Ensure Alloy systemd drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/alloy.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  when: horde_alloy_start_after_docker | bool
+
+- name: Order Alloy after Docker at boot
+  ansible.builtin.template:
+    src: alloy-after-docker.conf.j2
+    dest: /etc/systemd/system/alloy.service.d/10-after-docker.conf
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  when: horde_alloy_start_after_docker | bool
+  notify: Restart alloy
+
+- name: Remove Alloy after-Docker ordering when not wanted
+  ansible.builtin.file:
+    path: /etc/systemd/system/alloy.service.d/10-after-docker.conf
+    state: absent
+  become: true
+  when: not (horde_alloy_start_after_docker | bool)
+  notify: Restart alloy
+
 - name: Enable and start Alloy service
   ansible.builtin.systemd:
     name: alloy

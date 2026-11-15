@@ -88,6 +88,8 @@
   when:
     - horde_monitoring_grafana_dashboards_source == 'release'
     - horde_monitoring_grafana_dashboards_release_url | length == 0
+  # Staging under /tmp only; runs in --check so the dashboard copy and prune report their delta.
+  check_mode: false
 
 - name: Read release manifest
   ansible.builtin.slurp:
@@ -97,6 +99,8 @@
   when:
     - horde_monitoring_grafana_dashboards_source == 'release'
     - horde_monitoring_grafana_dashboards_release_url | length == 0
+  # Staging under /tmp only; runs in --check so the dashboard copy and prune report their delta.
+  check_mode: false
 
 - name: Parse release manifest
   ansible.builtin.set_fact:
@@ -138,6 +142,8 @@
     mode: "0644"
   become: true
   when: horde_monitoring_grafana_dashboards_source == 'release'
+  # Staging under /tmp only; runs in --check so the dashboard copy and prune report their delta.
+  check_mode: false
 
 - name: Create release unpack directory
   ansible.builtin.file:
@@ -146,6 +152,8 @@
     mode: "0755"
   become: true
   when: horde_monitoring_grafana_dashboards_source == 'release'
+  # Staging under /tmp only; runs in --check so the dashboard copy and prune report their delta.
+  check_mode: false
 
 - name: Unpack dashboard tarball
   ansible.builtin.unarchive:
@@ -154,6 +162,8 @@
     remote_src: true
   become: true
   when: horde_monitoring_grafana_dashboards_source == 'release'
+  # Staging under /tmp only; runs in --check so the dashboard copy and prune report their delta.
+  check_mode: false
 
 - name: Set release-mode source paths
   ansible.builtin.set_fact:

@@ -165,10 +165,29 @@ horde_alloy_otlp_metrics_tenant_id: "ai-horde-telemetry"
 #   { resource_attribute: "deployment.environment.name", label: "deployment_environment_name" }
 horde_alloy_otlp_metric_resource_label_attributes: []
 
-# Bind address for the OTLP receiver — apps on this host send traces here.
-# 0.0.0.0 allows Docker containers to reach Alloy via the bridge gateway
-# (host.docker.internal).  Host firewall should restrict external access.
-horde_alloy_otlp_listen_address: "0.0.0.0"
+# Address the local, unauthenticated receivers (OTLP gRPC/HTTP and the Pyroscope
+# receiver below) bind to. Anything that can reach them can write into the central
+# Mimir/Tempo/Pyroscope under this host's tenants, so they must not listen on a
+# public interface. The default is Docker's default bridge gateway (docker0,
+# normally 172.17.0.1): that is what host.docker.internal (extra_hosts:
+# host-gateway) resolves to inside containers, for containers on a compose bridge
+# network and for host-network containers alike, and it is not routable from the
+# internet. Hosts without Docker fall back to loopback, where the only local
+# senders are host processes. Set "127.0.0.1" for apps running natively on the
+# host, or "0.0.0.0" to restore listening on every interface (only behind a
+# firewall that blocks these ports).
+horde_alloy_receiver_listen_address: "{{ ansible_facts['docker0']['ipv4']['address'] if (ansible_facts['docker0']['ipv4']['address'] is defined) else '127.0.0.1' }}"
+
+# Order alloy.service after docker.service at boot. docker0 only exists once
+# dockerd has started, and Alloy cannot bind a receiver to an address that does
+# not exist yet: a failed Pyroscope bind aborts Alloy's whole config load (the
+# unit then crash-loops into systemd's start limit), and a failed OTLP bind leaves
+# Alloy running without the receiver. Defaults to on whenever Docker is present.
+horde_alloy_start_after_docker: "{{ ansible_facts['docker0'] is defined }}"
+
+# Bind address for the OTLP receiver — apps on this host send traces and OTLP
+# metrics here.
+horde_alloy_otlp_listen_address: "{{ horde_alloy_receiver_listen_address }}"
 horde_alloy_otlp_grpc_port: 4317
 horde_alloy_otlp_http_port: 4318
 
@@ -185,9 +204,10 @@ horde_alloy_collect_profiles: false
 horde_alloy_pyroscope_endpoint: ""
 # Tenant (X-Scope-OrgID) stamped on relayed profiles. Empty => no tenant header.
 horde_alloy_pyroscope_tenant_id: ""
-# Bind address/port for the local Pyroscope receiver apps push into. 0.0.0.0 lets
-# Docker containers reach it via the bridge gateway (host.docker.internal:4041).
-horde_alloy_pyroscope_receive_listen_address: "0.0.0.0"
+# Bind address/port for the local Pyroscope receiver apps push into (containers
+# reach it as host.docker.internal:4041). The gRPC server Alloy also opens for
+# this receiver binds the same address, on a random port.
+horde_alloy_pyroscope_receive_listen_address: "{{ horde_alloy_receiver_listen_address }}"
 horde_alloy_pyroscope_receive_port: 4041
 # Labels stripped from relayed profiles before they reach central Pyroscope, as a
 # labeldrop regex alternation. Pyroscope tags are series labels, so any per-request

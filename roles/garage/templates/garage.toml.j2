@@ -4,6 +4,10 @@
 metadata_dir = "/var/lib/garage/meta"
 data_dir = "/var/lib/garage/data"
 db_engine = "{{ garage_db_engine }}"
+metadata_fsync = {{ garage_metadata_fsync | bool | lower }}
+{% if garage_metadata_auto_snapshot_interval | length > 0 %}
+metadata_auto_snapshot_interval = {{ garage_metadata_auto_snapshot_interval | to_json }}
+{% endif %}
 
 replication_factor = {{ garage_replication_factor }}
 block_size = "{{ garage_block_size }}"

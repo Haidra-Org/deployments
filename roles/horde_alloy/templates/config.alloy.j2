@@ -492,6 +492,13 @@ pyroscope.receive_http "profiles" {
     listen_address = {{ horde_alloy_pyroscope_receive_listen_address | to_json }}
     listen_port    = {{ horde_alloy_pyroscope_receive_port }}
   }
+  // Apps push over HTTP above, but Alloy also opens a gRPC server for this
+  // component, on a random port on every interface unless told otherwise.
+  // Keep it on the receiver address too.
+  grpc {
+    listen_address = {{ horde_alloy_pyroscope_receive_listen_address | to_json }}
+    listen_port    = 0
+  }
 {% if horde_alloy_pyroscope_drop_labels | length > 0 %}
   forward_to = [pyroscope.relabel.profiles.receiver]
 }
@@ -518,6 +525,13 @@ pyroscope.relabel "profiles" {
 {% endif %}
 
 pyroscope.write "central" {
+  // The host label every other pipeline carries, so profiles split by host like the
+  // metrics, logs and traces they are read beside. One value per host keeps the
+  // cardinality guard above intact.
+  external_labels = {
+    "instance" = {{ horde_alloy_instance_label | to_json }},
+  }
+
   endpoint {
     url = {{ horde_alloy_pyroscope_endpoint | to_json }}
 

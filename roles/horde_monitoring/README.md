@@ -284,6 +284,7 @@ The audience filename convention for app dashboards is documented in
 | `horde_monitoring_tempo_http_port`                 | `3200`                | HTTP API port                |
 | `horde_monitoring_tempo_trace_retention`           | `168h`                | Trace retention (7 days)     |
 | `horde_monitoring_tempo_metrics_generator_enabled` | `true`                | Generate metrics from traces |
+| `horde_monitoring_tempo_span_metrics_exclude_log_spans` | `true`           | Exclude Logfire log-record spans (`logfire.span_type=log`) from span metrics; their names are log messages |
 | `horde_monitoring_tempo_backend_max_workers` | `400` | Maximum block lookup workers; independent of polling/compaction |
 | `horde_monitoring_tempo_backend_queue_depth` | `20000` | Capacity for outstanding block lookup jobs |
 | `horde_monitoring_tempo_cache_roles` | `[]` | Opt-in cache roles, e.g. `[bloom, parquet-footer]` |

@@ -97,7 +97,7 @@ complete example playbook.
 | `horde_alloy_mimir_endpoint`       | `""`    | Mimir remote_write URL (required if metrics enabled) |
 | `horde_alloy_collect_metrics`      | `true`  | Enable host metrics collection                       |
 | `horde_alloy_scrape_interval`      | `15s`   | Metrics scrape interval                              |
-| `horde_alloy_instance_label`       | `{{ ansible_hostname }}` | `instance` label on every metric and log stream; set to the inventory name when it differs from the OS hostname |
+| `horde_alloy_instance_label`       | `{{ ansible_hostname }}` | `instance` label on every metric, log stream and relayed profile; set to the inventory name when it differs from the OS hostname |
 | `horde_alloy_external_labels`      | `{}`    | Extra labels added to all metrics                    |
 | `horde_alloy_extra_scrape_targets` | `[]`    | Additional scrape targets (list of `{job, targets}`) |
 | `horde_alloy_unix_exporter_set_collectors` | `[]` | Replace default collector set with an explicit list |
@@ -128,7 +128,9 @@ complete example playbook.
 | ---------------------------- | ----------- | ------------------------------------------------ |
 | `horde_alloy_tempo_endpoint`       | `""`        | Tempo OTLP endpoint (required if traces enabled) |
 | `horde_alloy_collect_traces`       | `true`      | Enable OTLP trace receiver                       |
-| `horde_alloy_otlp_listen_address`  | `0.0.0.0`   | OTLP receiver bind address                       |
+| `horde_alloy_receiver_listen_address` | docker0 address, else `127.0.0.1` | Bind address for the unauthenticated local receivers (OTLP and Pyroscope). The docker0 gateway is what `host.docker.internal` resolves to in bridge and host-network containers; use `127.0.0.1` for native apps. `0.0.0.0` exposes them to anyone who can reach the host |
+| `horde_alloy_start_after_docker` | `true` when docker0 exists | Install a systemd drop-in ordering `alloy.service` after `docker.service`, so receivers bound to docker0 can bind at boot |
+| `horde_alloy_otlp_listen_address`  | `horde_alloy_receiver_listen_address` | OTLP receiver bind address               |
 | `horde_alloy_otlp_grpc_port`       | `4317`      | OTLP gRPC port                                   |
 | `horde_alloy_otlp_http_port`       | `4318`      | OTLP HTTP port                                   |
 | `horde_alloy_trace_batch_timeout`  | `5s`                   | Batch flush interval                                                                                                     |
@@ -168,7 +170,10 @@ The role asserts at the start of execution that:
 
 ## Instrumenting Applications
 
-Applications on Alloy hosts can send traces via OTLP to the local receiver:
+Applications on Alloy hosts can send traces via OTLP to the local receiver.
+Containers use `http://host.docker.internal:4318` (with `extra_hosts:
+host.docker.internal:host-gateway`); an app running natively on the host uses
+loopback and needs `horde_alloy_receiver_listen_address: "127.0.0.1"`:
 
 ```bash
 export OTEL_EXPORTER_OTLP_ENDPOINT="http://127.0.0.1:4318"
