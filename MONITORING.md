@@ -270,6 +270,38 @@ dashboard directly in `infra/`, so with those releases all infra dashboards go
 to the root fallback folder. Folders from an older layout may stay in Grafana
 after their dashboards move. Remove empty ones in the UI.
 
+### Extra dashboards
+
+Dashboards specific to one deployment can stay in that deployment's own
+repository and still go to the Org 1 infra folders, without a horde-exporters
+release. List them in `horde_monitoring_grafana_extra_dashboards`:
+
+```yaml
+horde_monitoring_grafana_extra_dashboards:
+  - src: files/grafana_dashboards/tools   # directory on the Ansible controller
+    folder: "Tools"                       # Grafana folder title in Org 1
+```
+
+Every `*.json` file directly in `src` goes to `infra/<folder>/`. A relative
+`src` resolves against the playbook directory. Extra dashboards are not
+provisioned to the public org, and they are only deployed when
+`horde_monitoring_grafana_provision_infra_dashboards` is true.
+
+The role copies them to a staging directory on the target and runs the overlay
+script of the selected horde-exporters source on the copies with `--internal`.
+They get the same shared annotations and Horde Dashboards link as the
+horde-exporters infra dashboards, so an overlay change in a new release reaches
+them as well. The script comes from `scripts/` in git mode, from `tools/` in
+the release tarball, and from
+`horde_monitoring_grafana_dashboards_local_overlay_script` under the local path
+in local mode. Releases without `tools/apply_dashboard_overlays.py` cannot stamp
+them. The role then prints a warning and deploys them unstamped.
+
+After that they are handled like the horde-exporters infra dashboards. The
+duplicate path and uid checks cover both sets, and a collision fails with both
+sources in the message. The prune keeps them, and their datasources are patched
+to `mimir-infra` with the infra preserve list.
+
 
 ### Operations Overview dashboard
 

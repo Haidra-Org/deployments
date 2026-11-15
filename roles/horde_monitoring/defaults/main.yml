@@ -326,12 +326,11 @@ horde_monitoring_grafana_provision_infra_dashboards: true
 # horde-exporters/dashboards/postgres/). The infra provider creates one folder
 # per title, so several subdirectories can share a folder by mapping to the
 # same title. A subdirectory without an entry gets its name with `_` and `-`
-# replaced by spaces, in title case ("internal_tools" -> "Internal Tools").
+# replaced by spaces, in title case ("job_queues" -> "Job Queues").
 # Titles are used as directory names and must not contain '/'.
 horde_monitoring_grafana_infra_folder_titles:
   ai_horde_otlp: "AI Horde Operations"
   fleet: "Fleet"
-  internal_tools: "Internal Tools"
   node_exporter: "Hosts"
   pm2: "Hosts"
   postgres: "Databases"
@@ -339,6 +338,20 @@ horde_monitoring_grafana_infra_folder_titles:
 # Folder for infra dashboard files directly in the source root. Without it
 # Grafana would put them in the General folder.
 horde_monitoring_grafana_infra_root_folder_title: "Infrastructure"
+
+# Dashboards kept outside horde-exporters, for example in the operator's own
+# repository. Each entry is {src: <directory on the Ansible controller>,
+# folder: <Grafana folder title>}. Every *.json file directly in src goes to
+# infra/<folder>/ in Org 1, not to the public org. A relative src resolves
+# against the playbook directory. The files are stamped with the overlays of
+# the selected horde-exporters source and then handled like its infra
+# dashboards (uid and path checks, prune, mimir-infra patch). They are only
+# deployed when horde_monitoring_grafana_provision_infra_dashboards is true.
+# Example:
+#   horde_monitoring_grafana_extra_dashboards:
+#     - src: files/grafana_dashboards/tools
+#       folder: "Tools"
+horde_monitoring_grafana_extra_dashboards: []
 
 # Datasource uids that only exist in the admin org. An app dashboard that
 # references one of these uids is not provisioned to the public org, and the
@@ -389,6 +402,10 @@ horde_monitoring_grafana_dashboards_local_path: ""
 #   packages/ai-horde-stats-exporter/src/ai_horde_stats_exporter/dashboards
 horde_monitoring_grafana_dashboards_local_app_path: "app"
 horde_monitoring_grafana_dashboards_local_infra_path: "infra"
+# Overlay script under local_path, used to stamp horde_monitoring_grafana_extra_dashboards.
+# The default matches an unpacked release tarball. For a horde-exporters
+# checkout set it to scripts/apply_dashboard_overlays.py.
+horde_monitoring_grafana_dashboards_local_overlay_script: "tools/apply_dashboard_overlays.py"
 
 # Alertmanager datasource in Grafana
 # When set to a non-empty URL, provisions an Alertmanager datasource in Grafana

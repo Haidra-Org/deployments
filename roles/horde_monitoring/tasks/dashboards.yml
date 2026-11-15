@@ -14,7 +14,8 @@
 #                                                               -public.json variants and bare files without one
 #   {{ horde_monitoring_grafana_dashboard_dir }}/infra/<folder title>/
 #                                                            -> infra dashboards for Org 1 (uid: mimir-infra),
-#                                                               one Grafana folder per directory
+#                                                               one Grafana folder per directory, plus the
+#                                                               extra dashboards from the controller
 
 - name: Validate dashboard source mode
   ansible.builtin.assert:
@@ -61,6 +62,7 @@
   ansible.builtin.set_fact:
     horde_monitoring__dashboard_app_src: "/tmp/horde-exporters-dashboards/{{ horde_monitoring_grafana_dashboards_git_app_path }}"
     horde_monitoring__dashboard_infra_src: "/tmp/horde-exporters-dashboards/{{ horde_monitoring_grafana_dashboards_git_infra_path }}"
+    horde_monitoring__dashboard_overlay_script: /tmp/horde-exporters-dashboards/scripts/apply_dashboard_overlays.py
   when: horde_monitoring_grafana_dashboards_source == 'git'
 
 # ── release mode ─────────────────────────────────────────────
@@ -92,7 +94,7 @@
   when:
     - horde_monitoring_grafana_dashboards_source == 'release'
     - horde_monitoring_grafana_dashboards_release_url | length == 0
-  # Staging under /tmp only; runs in --check so the dashboard copy and prune report their delta.
+  # Staging under /tmp only. It runs in --check as well, so the dashboard copy and prune can report their changes.
   check_mode: false
 
 - name: Read release manifest
@@ -103,7 +105,7 @@
   when:
     - horde_monitoring_grafana_dashboards_source == 'release'
     - horde_monitoring_grafana_dashboards_release_url | length == 0
-  # Staging under /tmp only; runs in --check so the dashboard copy and prune report their delta.
+  # Staging under /tmp only. It runs in --check as well, so the dashboard copy and prune can report their changes.
   check_mode: false
 
 - name: Parse release manifest
@@ -146,7 +148,18 @@
     mode: "0644"
   become: true
   when: horde_monitoring_grafana_dashboards_source == 'release'
-  # Staging under /tmp only; runs in --check so the dashboard copy and prune report their delta.
+  # Staging under /tmp only. It runs in --check as well, so the dashboard copy and prune can report their changes.
+  check_mode: false
+
+# unarchive does not remove files that are missing from the tarball. A directory left by a failed
+# run would then add the dashboards and overlay script of another release.
+- name: Remove stale release unpack directory
+  ansible.builtin.file:
+    path: /tmp/horde-dashboards-release
+    state: absent
+  become: true
+  when: horde_monitoring_grafana_dashboards_source == 'release'
+  # Staging under /tmp only. It runs in --check as well, so the dashboard copy and prune can report their changes.
   check_mode: false
 
 - name: Create release unpack directory
@@ -156,7 +169,7 @@
     mode: "0755"
   become: true
   when: horde_monitoring_grafana_dashboards_source == 'release'
-  # Staging under /tmp only; runs in --check so the dashboard copy and prune report their delta.
+  # Staging under /tmp only. It runs in --check as well, so the dashboard copy and prune can report their changes.
   check_mode: false
 
 - name: Unpack dashboard tarball
@@ -166,13 +179,14 @@
     remote_src: true
   become: true
   when: horde_monitoring_grafana_dashboards_source == 'release'
-  # Staging under /tmp only; runs in --check so the dashboard copy and prune report their delta.
+  # Staging under /tmp only. It runs in --check as well, so the dashboard copy and prune can report their changes.
   check_mode: false
 
 - name: Set release-mode source paths
   ansible.builtin.set_fact:
     horde_monitoring__dashboard_app_src: /tmp/horde-dashboards-release/app
     horde_monitoring__dashboard_infra_src: /tmp/horde-dashboards-release/infra
+    horde_monitoring__dashboard_overlay_script: /tmp/horde-dashboards-release/tools/apply_dashboard_overlays.py
   when: horde_monitoring_grafana_dashboards_source == 'release'
 
 # ── local mode ───────────────────────────────────────────────
@@ -190,6 +204,8 @@
   ansible.builtin.set_fact:
     horde_monitoring__dashboard_app_src: "{{ horde_monitoring_grafana_dashboards_local_path }}/{{ horde_monitoring_grafana_dashboards_local_app_path }}"
     horde_monitoring__dashboard_infra_src: "{{ horde_monitoring_grafana_dashboards_local_path }}/{{ horde_monitoring_grafana_dashboards_local_infra_path }}"
+    horde_monitoring__dashboard_overlay_script: >-
+      {{ horde_monitoring_grafana_dashboards_local_path }}/{{ horde_monitoring_grafana_dashboards_local_overlay_script }}
   when: horde_monitoring_grafana_dashboards_source == 'local'
 
 # ── common: verify source directories ────────────────────────
@@ -239,6 +255,155 @@
     horde_monitoring__infra_dashboard_files: {files: []}
   when: not (horde_monitoring_grafana_provision_infra_dashboards | bool)
 
+# --- Stage extra dashboards from the controller --------------------------
+# Extra dashboards live outside horde-exporters, so they do not get its overlays at release time.
+# They are stamped on a staging copy with the overlay script of the selected horde-exporters
+# source, so an overlay change in a new release reaches them too. From then on they are handled
+# like the horde-exporters infra dashboards.
+
+- name: Validate extra dashboard entries
+  ansible.builtin.assert:
+    that:
+      - horde_monitoring_grafana_extra_dashboards is sequence
+      - horde_monitoring_grafana_extra_dashboards is not string
+      - horde_monitoring_grafana_extra_dashboards is not mapping
+      - horde_monitoring_grafana_extra_dashboards | reject('mapping') | list | length == 0
+    fail_msg: >-
+      horde_monitoring_grafana_extra_dashboards must be a list of mappings with 'src' and 'folder'.
+    quiet: true
+
+- name: Validate each extra dashboard entry
+  ansible.builtin.assert:
+    that:
+      - item.src is defined
+      - item.src is string
+      - item.src | length > 0
+      - item.folder is defined
+      - item.folder is string
+      - item.folder | length > 0
+    fail_msg: >-
+      Each horde_monitoring_grafana_extra_dashboards entry needs a non-empty 'src' (a directory
+      on the Ansible controller) and a non-empty 'folder' (a Grafana folder title). Got {{ item }}.
+    quiet: true
+  loop: "{{ horde_monitoring_grafana_extra_dashboards }}"
+
+- name: Warn that extra dashboards need infra provisioning
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: horde_monitoring_grafana_extra_dashboards is set but
+      horde_monitoring_grafana_provision_infra_dashboards is false, so the extra dashboards are
+      not deployed.
+  when:
+    - horde_monitoring_grafana_extra_dashboards | length > 0
+    - not (horde_monitoring_grafana_provision_infra_dashboards | bool)
+
+# Relative src paths resolve against the playbook directory, the same base on every controller.
+- name: Resolve extra dashboard source directories
+  ansible.builtin.set_fact:
+    horde_monitoring__extra_dashboard_dirs: >-
+      {%- set dirs = [] -%}
+      {%- if horde_monitoring_grafana_provision_infra_dashboards | bool -%}
+      {%-   for entry in horde_monitoring_grafana_extra_dashboards -%}
+      {%-     set src = entry.src | expanduser -%}
+      {%-     set _ = dirs.append({'dir': src if src is abs else playbook_dir ~ '/' ~ src, 'folder': entry.folder}) -%}
+      {%-   endfor -%}
+      {%- endif -%}
+      {{ dirs }}
+
+- name: Fail if an extra dashboard source directory is missing on the controller
+  ansible.builtin.assert:
+    that:
+      - item.dir is directory
+    fail_msg: >-
+      Extra dashboard directory {{ item.dir }} (folder '{{ item.folder }}') does not exist on
+      the Ansible controller. Check horde_monitoring_grafana_extra_dashboards.
+    quiet: true
+  loop: "{{ horde_monitoring__extra_dashboard_dirs }}"
+  loop_control:
+    label: "{{ item.dir }}"
+
+# Each entry gets its own staging subdirectory, so two source directories may hold files with the
+# same name. The duplicate destination check below still fails when such files share a folder.
+- name: List extra dashboard files
+  ansible.builtin.set_fact:
+    horde_monitoring__extra_dashboard_files: >-
+      {%- set files = [] -%}
+      {%- for entry in horde_monitoring__extra_dashboard_dirs -%}
+      {%-   set index = loop.index0 -%}
+      {%-   for path in query('ansible.builtin.fileglob', entry.dir ~ '/*.json') | sort -%}
+      {%-     set _ = files.append({
+                'local': path,
+                'staged': '/tmp/horde-extra-dashboards/' ~ index ~ '/' ~ (path | basename),
+                'folder': entry.folder}) -%}
+      {%-   endfor -%}
+      {%- endfor -%}
+      {{ files }}
+
+- name: Remove stale extra dashboard staging directory
+  ansible.builtin.file:
+    path: /tmp/horde-extra-dashboards
+    state: absent
+  become: true
+  when: horde_monitoring__extra_dashboard_files | length > 0
+  # Staging under /tmp only. It runs in --check as well, so the dashboard copy and prune can report their changes.
+  check_mode: false
+
+- name: Create extra dashboard staging directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  become: true
+  loop: "{{ horde_monitoring__extra_dashboard_files | map(attribute='staged') | map('dirname') | unique | list }}"
+  # Staging under /tmp only. It runs in --check as well, so the dashboard copy and prune can report their changes.
+  check_mode: false
+
+- name: Copy extra dashboards from the controller to staging
+  ansible.builtin.copy:
+    src: "{{ item.local }}"
+    dest: "{{ item.staged }}"
+    mode: "0644"
+  become: true
+  loop: "{{ horde_monitoring__extra_dashboard_files }}"
+  loop_control:
+    label: "{{ item.local }}"
+  # Staging under /tmp only. It runs in --check as well, so the dashboard copy and prune can report their changes.
+  check_mode: false
+
+- name: Check for the overlay script in the dashboard source
+  ansible.builtin.stat:
+    path: "{{ horde_monitoring__dashboard_overlay_script }}"
+  register: horde_monitoring__dashboard_overlay_script_stat
+  become: true
+  when: horde_monitoring__extra_dashboard_files | length > 0
+
+# Releases before the overlay script was shipped in tools/ cannot stamp extra dashboards. They
+# are still deployed so that a version pin to such a release keeps them in Grafana.
+- name: Warn when the dashboard source lacks the overlay script
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: {{ horde_monitoring__dashboard_overlay_script }} does not exist in the selected
+      dashboard source ({{ horde_monitoring_grafana_dashboards_source }}). The extra dashboards
+      are deployed without the shared annotations and the Horde Dashboards link.
+  when:
+    - horde_monitoring__extra_dashboard_files | length > 0
+    - not horde_monitoring__dashboard_overlay_script_stat.stat.exists
+
+- name: Stamp the overlays onto the staged extra dashboards
+  ansible.builtin.command:
+    argv: >-
+      {{
+        ['python3', horde_monitoring__dashboard_overlay_script, '--internal']
+        + (horde_monitoring__extra_dashboard_files | map(attribute='staged') | list)
+      }}
+  become: true
+  changed_when: false
+  # Staging under /tmp only. It runs in --check as well, so the dashboard copy and prune can report their changes.
+  check_mode: false
+  when:
+    - horde_monitoring__extra_dashboard_files | length > 0
+    - horde_monitoring__dashboard_overlay_script_stat.stat.exists
+
 - name: Deploy dashboard helper scripts
   ansible.builtin.copy:
     src: "{{ item }}"
@@ -263,6 +428,7 @@
       {{
         (horde_monitoring__app_dashboard_files.files + horde_monitoring__infra_dashboard_files.files)
         | map(attribute='path') | list
+        + (horde_monitoring__extra_dashboard_files | map(attribute='staged') | list)
       }}
   when: _source_paths | length > 0
 
@@ -328,7 +494,8 @@
 # The infra provider uses foldersFromFilesStructure, so each directory under infra/ becomes a
 # Grafana folder titled with the directory name. Files directly under infra/ would land in the
 # General folder, so they go to a fallback folder instead. Folders hold dashboards flat, so a file
-# nested deeper than one level lands in the folder of its top-level subdirectory.
+# nested deeper than one level lands in the folder of its top-level subdirectory. Extra dashboards
+# go to the folder of their entry and take part in the same checks, copy, prune and patch.
 
 - name: Map infra dashboards to Grafana folders
   ansible.builtin.set_fact:
@@ -342,7 +509,18 @@
       {%-     set title = horde_monitoring_grafana_infra_folder_titles.get(
                 parts[0], parts[0] | replace('_', ' ') | replace('-', ' ') | title) -%}
       {%-   endif -%}
-      {%-   set _ = targets.append({'src': file.path, 'folder': title, 'dest': title ~ '/' ~ (file.path | basename)}) -%}
+      {%-   set _ = targets.append({
+                'src': file.path,
+                'folder': title,
+                'dest': title ~ '/' ~ (file.path | basename),
+                'origin': 'horde-exporters ' ~ (file.path | relpath(horde_monitoring__dashboard_infra_src))}) -%}
+      {%- endfor -%}
+      {%- for file in horde_monitoring__extra_dashboard_files -%}
+      {%-   set _ = targets.append({
+                'src': file.staged,
+                'folder': file.folder,
+                'dest': file.folder ~ '/' ~ (file.staged | basename),
+                'origin': 'extra dashboard ' ~ file.local}) -%}
       {%- endfor -%}
       {{ targets }}
 
@@ -354,8 +532,9 @@
       - item not in ['.', '..']
     fail_msg: >-
       Infra dashboard folder title '{{ item }}' cannot be used as a directory name.
-      Check horde_monitoring_grafana_infra_folder_titles and
-      horde_monitoring_grafana_infra_root_folder_title.
+      Check horde_monitoring_grafana_infra_folder_titles,
+      horde_monitoring_grafana_infra_root_folder_title and the folder of each
+      horde_monitoring_grafana_extra_dashboards entry.
     quiet: true
   loop: "{{ horde_monitoring__infra_dashboard_targets | map(attribute='folder') | unique | list }}"
 
@@ -366,8 +545,8 @@
     fail_msg: >-
       Infra dashboards collide in their Grafana folders:
       {% for dest in _duplicates %}{{ dest }} from
-      {{ horde_monitoring__infra_dashboard_targets | selectattr('dest', 'equalto', dest) | map(attribute='src') | join(' and ') }}{{ '; ' if not loop.last else '' }}{% endfor %}.
-      Rename one of the files or map their subdirectories to different folders.
+      {{ horde_monitoring__infra_dashboard_targets | selectattr('dest', 'equalto', dest) | map(attribute='origin') | join(' and ') }}{{ '; ' if not loop.last else '' }}{% endfor %}.
+      Rename one of the files or map them to different folders.
     quiet: true
   vars:
     _dests: "{{ horde_monitoring__infra_dashboard_targets | map(attribute='dest') | list }}"
@@ -389,7 +568,7 @@
     fail_msg: >-
       Infra dashboards share a dashboard uid:
       {% for uid in _duplicates %}{{ uid }} in
-      {{ _uids | selectattr('uid', 'equalto', uid) | map(attribute='src') | join(' and ') }}{{ '; ' if not loop.last else '' }}{% endfor %}.
+      {{ _uids | selectattr('uid', 'equalto', uid) | map(attribute='origin') | join(' and ') }}{{ '; ' if not loop.last else '' }}{% endfor %}.
       Each infra dashboard needs its own uid.
     quiet: true
   vars:
@@ -398,7 +577,7 @@
       {%- for target in horde_monitoring__infra_dashboard_targets -%}
       {%-   set uid = horde_monitoring__dashboard_report[target.src].uid -%}
       {%-   if uid -%}
-      {%-     set _ = uids.append({'src': target.src, 'uid': uid}) -%}
+      {%-     set _ = uids.append({'origin': target.origin, 'uid': uid}) -%}
       {%-   endif -%}
       {%- endfor -%}
       {{ uids }}
@@ -604,3 +783,10 @@
     - /tmp/horde-dashboards-release
     - /tmp/horde-dashboard-manifest.json
   when: horde_monitoring_grafana_dashboards_source == 'release'
+
+- name: Clean up extra dashboard staging directory
+  ansible.builtin.file:
+    path: /tmp/horde-extra-dashboards
+    state: absent
+  become: true
+  when: horde_monitoring__extra_dashboard_files | length > 0

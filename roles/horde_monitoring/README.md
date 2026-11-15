@@ -202,6 +202,8 @@ use the normal Grafana deployment workflow.
 | `horde_monitoring_grafana_dashboard_dedupe_labels` | `['environment','instance','job']` | Labels removed by dedupe rewrite in app/app-public dashboards |
 | `horde_monitoring_grafana_infra_folder_titles` | see defaults | Grafana folder title per infra dashboard source subdirectory; unmapped subdirectories get their name in title case |
 | `horde_monitoring_grafana_infra_root_folder_title` | `Infrastructure` | Folder for infra dashboard files directly in the source root |
+| `horde_monitoring_grafana_extra_dashboards` | `[]` | List of `{src, folder}`. Every `*.json` file directly in the controller directory `src` goes to the Org 1 infra folder `folder`, stamped with the overlays of the selected horde-exporters source. Requires infra dashboard provisioning |
+| `horde_monitoring_grafana_dashboards_local_overlay_script` | `tools/apply_dashboard_overlays.py` | Overlay script under `horde_monitoring_grafana_dashboards_local_path` in local mode, used for the extra dashboards |
 | `horde_monitoring_grafana_admin_only_datasource_uids` | Org 1 datasource uids | An app dashboard that references one of these uids is not provisioned to the public org |
 | `horde_monitoring_grafana_dashboards_repo_ref`  | `096c1fb8451b27e0a3dd0fc32092dda92e0e52e3` | Git ref for dashboard source                        |
 
