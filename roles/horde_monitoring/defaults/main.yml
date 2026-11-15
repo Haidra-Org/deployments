@@ -322,6 +322,40 @@ horde_monitoring_grafana_infra_dashboard_preserve_uids:
 # entry will be rendered, no infra/ subdir created).
 horde_monitoring_grafana_provision_infra_dashboards: true
 
+# Grafana folder for each infra dashboard source subdirectory (for example
+# horde-exporters/dashboards/postgres/). The infra provider creates one folder
+# per title, so several subdirectories can share a folder by mapping to the
+# same title. A subdirectory without an entry gets its name with `_` and `-`
+# replaced by spaces, in title case ("internal_tools" -> "Internal Tools").
+# Titles are used as directory names and must not contain '/'.
+horde_monitoring_grafana_infra_folder_titles:
+  ai_horde_otlp: "AI Horde Operations"
+  fleet: "Fleet"
+  internal_tools: "Internal Tools"
+  node_exporter: "Hosts"
+  pm2: "Hosts"
+  postgres: "Databases"
+  tempo: "Monitoring Stack"
+# Folder for infra dashboard files directly in the source root. Without it
+# Grafana would put them in the General folder.
+horde_monitoring_grafana_infra_root_folder_title: "Infrastructure"
+
+# Datasource uids that only exist in the admin org. An app dashboard that
+# references one of these uids is not provisioned to the public org, and the
+# role prints a warning listing it. Ship a -public.json variant without those
+# panels instead. Template variables such as ${datasource} and the built-in
+# "-- Grafana --" source are allowed.
+horde_monitoring_grafana_admin_only_datasource_uids:
+  - "mimir-app"
+  - "mimir-infra"
+  - "mimir-telemetry"
+  - "alertmanager"
+  - "loki-app"
+  - "loki-infra"
+  - "tempo"
+  - "pyroscope-app"
+  - "pyroscope-infra"
+
 # Pinned release tag for the horde-exporters project.
 # In release mode the role downloads the release manifest from this tag and
 # resolves the actual dashboard tarball filename and checksum automatically.

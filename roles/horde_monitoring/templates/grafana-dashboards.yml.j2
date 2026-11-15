@@ -17,18 +17,22 @@ providers:
       foldersFromFilesStructure: false
 {# Infra provider is gated on provision_infra_dashboards so the role can ship
    without infra dashboards (and without a dangling provider yaml entry that
-   would cause Grafana to log "no such file or directory" on every reload). #}
+   would cause Grafana to log "no such file or directory" on every reload).
+   Each directory under infra/ becomes a Grafana folder titled with the directory
+   name. Grafana requires folder and folderUid to be empty with
+   foldersFromFilesStructure, so this provider does not set them. The dashboard
+   tasks place files directly
+   under infra/ into a fallback directory because Grafana puts them in General. #}
 {% if horde_monitoring_grafana_provision_infra_dashboards | default(false) | bool %}
   - name: infra
     orgId: 1
-    folder: 'Infrastructure'
     type: file
     disableDeletion: false
     updateIntervalSeconds: 30
     allowUiUpdates: false
     options:
       path: /etc/grafana/dashboards/infra
-      foldersFromFilesStructure: false
+      foldersFromFilesStructure: true
 {% endif %}
 {# Include the public-org provider only when anonymous access is enabled
    AND the public org is confirmed to exist.  The role sets the internal

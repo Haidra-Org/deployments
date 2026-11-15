@@ -8,9 +8,13 @@
 #   local   – copy from a local filesystem path on the target host
 #
 # Layout on disk:
-#   {{ horde_monitoring_grafana_dashboard_dir }}/app/        -> app dashboards for Org 1 (uid: mimir-app)
-#   {{ horde_monitoring_grafana_dashboard_dir }}/app-public/  -> app dashboards for Org 2 (uid: mimir-public)
-#   {{ horde_monitoring_grafana_dashboard_dir }}/infra/       -> infra dashboards for Org 1 (uid: mimir-infra)
+#   {{ horde_monitoring_grafana_dashboard_dir }}/app/        -> app dashboards for Org 1 (uid: mimir-app),
+#                                                               without -public.json variants
+#   {{ horde_monitoring_grafana_dashboard_dir }}/app-public/  -> app dashboards for Org 2 (uid: mimir-public),
+#                                                               -public.json variants and bare files without one
+#   {{ horde_monitoring_grafana_dashboard_dir }}/infra/<folder title>/
+#                                                            -> infra dashboards for Org 1 (uid: mimir-infra),
+#                                                               one Grafana folder per directory
 
 - name: Validate dashboard source mode
   ansible.builtin.assert:
@@ -235,106 +239,351 @@
     horde_monitoring__infra_dashboard_files: {files: []}
   when: not (horde_monitoring_grafana_provision_infra_dashboards | bool)
 
+- name: Deploy dashboard helper scripts
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/tmp/{{ item }}"
+    mode: "0755"
+  become: true
+  loop:
+    - inspect_dashboards.py
+    - patch_dashboard_uid.py
+  # inspect_dashboards.py feeds the routing below, so it must exist in --check too.
+  check_mode: false
+
+- name: Read dashboard uids and datasource references
+  ansible.builtin.command:
+    argv: "{{ ['python3', '/tmp/inspect_dashboards.py'] + _source_paths }}"
+  register: horde_monitoring__dashboard_inspect
+  become: true
+  changed_when: false
+  check_mode: false
+  vars:
+    _source_paths: >-
+      {{
+        (horde_monitoring__app_dashboard_files.files + horde_monitoring__infra_dashboard_files.files)
+        | map(attribute='path') | list
+      }}
+  when: _source_paths | length > 0
+
+- name: Parse dashboard inspection report
+  ansible.builtin.set_fact:
+    horde_monitoring__dashboard_report: >-
+      {{
+        horde_monitoring__dashboard_inspect.stdout | from_json
+        if (horde_monitoring__dashboard_inspect.stdout | default('') | length > 0)
+        else {}
+      }}
+
+# --- Route app dashboards to the admin and public orgs -------------------
+# A `<stem>-public.json` file is the public variant of `<stem>.json`. Org 1 gets the bare files
+# only. Org 2 gets every -public file plus each bare file without a -public sibling, so Org 2 does
+# not get both versions of one dashboard. A public candidate that references an admin-only
+# datasource uid is left out of Org 2. Anonymous viewers must not reach that data, and the panels
+# would not load there.
+
+- name: Route app dashboards to the admin and public orgs
+  ansible.builtin.set_fact:
+    horde_monitoring__app_admin_paths: >-
+      {{ _app_paths | reject('search', '-public\.json$') | list }}
+    horde_monitoring__app_public_candidate_paths: >-
+      {%- set candidates = [] -%}
+      {%- for path in _app_paths -%}
+      {%-   if path is search('-public\.json$') or (path | regex_replace('\.json$', '-public.json')) not in _app_paths -%}
+      {%-     set _ = candidates.append(path) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ candidates }}
+  vars:
+    _app_paths: "{{ horde_monitoring__app_dashboard_files.files | map(attribute='path') | list }}"
+
+- name: Exclude public candidates that reference admin-only datasources
+  ansible.builtin.set_fact:
+    horde_monitoring__app_public_blocked: >-
+      {%- set blocked = {} -%}
+      {%- for path in horde_monitoring__app_public_candidate_paths -%}
+      {%-   set admin_uids = horde_monitoring__dashboard_report[path].datasource_uids
+                             | intersect(horde_monitoring_grafana_admin_only_datasource_uids) -%}
+      {%-   if admin_uids | length > 0 -%}
+      {%-     set _ = blocked.update({path: admin_uids}) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ blocked }}
+
+- name: Set public org dashboard list
+  ansible.builtin.set_fact:
+    horde_monitoring__app_public_paths: >-
+      {{ horde_monitoring__app_public_candidate_paths | difference(horde_monitoring__app_public_blocked.keys() | list) }}
+
+- name: Warn about dashboards kept out of the public org
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: these app dashboards are not provisioned to the public org because they
+      reference admin-only datasource uids (horde_monitoring_grafana_admin_only_datasource_uids):
+      {% for path, uids in horde_monitoring__app_public_blocked.items() %}{{ path | basename }} ({{ uids | join(', ') }}){{ '; ' if not loop.last else '' }}{% endfor %}.
+      Ship a -public.json variant that drops or substitutes those panels.
+  when: horde_monitoring__app_public_blocked | length > 0
+
+# --- Map infra dashboards to Grafana folders -----------------------------
+# The infra provider uses foldersFromFilesStructure, so each directory under infra/ becomes a
+# Grafana folder titled with the directory name. Files directly under infra/ would land in the
+# General folder, so they go to a fallback folder instead. Folders hold dashboards flat, so a file
+# nested deeper than one level lands in the folder of its top-level subdirectory.
+
+- name: Map infra dashboards to Grafana folders
+  ansible.builtin.set_fact:
+    horde_monitoring__infra_dashboard_targets: >-
+      {%- set targets = [] -%}
+      {%- for file in horde_monitoring__infra_dashboard_files.files -%}
+      {%-   set parts = (file.path | relpath(horde_monitoring__dashboard_infra_src)).split('/') -%}
+      {%-   if parts | length == 1 -%}
+      {%-     set title = horde_monitoring_grafana_infra_root_folder_title -%}
+      {%-   else -%}
+      {%-     set title = horde_monitoring_grafana_infra_folder_titles.get(
+                parts[0], parts[0] | replace('_', ' ') | replace('-', ' ') | title) -%}
+      {%-   endif -%}
+      {%-   set _ = targets.append({'src': file.path, 'folder': title, 'dest': title ~ '/' ~ (file.path | basename)}) -%}
+      {%- endfor -%}
+      {{ targets }}
+
+- name: Fail on infra folder titles that are not usable as directory names
+  ansible.builtin.assert:
+    that:
+      - item | length > 0
+      - "'/' not in item"
+      - item not in ['.', '..']
+    fail_msg: >-
+      Infra dashboard folder title '{{ item }}' cannot be used as a directory name.
+      Check horde_monitoring_grafana_infra_folder_titles and
+      horde_monitoring_grafana_infra_root_folder_title.
+    quiet: true
+  loop: "{{ horde_monitoring__infra_dashboard_targets | map(attribute='folder') | unique | list }}"
+
+- name: Fail when two infra dashboards map to the same file
+  ansible.builtin.assert:
+    that:
+      - _duplicates | length == 0
+    fail_msg: >-
+      Infra dashboards collide in their Grafana folders:
+      {% for dest in _duplicates %}{{ dest }} from
+      {{ horde_monitoring__infra_dashboard_targets | selectattr('dest', 'equalto', dest) | map(attribute='src') | join(' and ') }}{{ '; ' if not loop.last else '' }}{% endfor %}.
+      Rename one of the files or map their subdirectories to different folders.
+    quiet: true
+  vars:
+    _dests: "{{ horde_monitoring__infra_dashboard_targets | map(attribute='dest') | list }}"
+    _duplicates: >-
+      {%- set duplicates = [] -%}
+      {%- for dest in _dests -%}
+      {%-   if _dests.count(dest) > 1 and dest not in duplicates -%}
+      {%-     set _ = duplicates.append(dest) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ duplicates }}
+
+# Grafana refuses database writes for every dashboard of a provider with duplicate uids, so a
+# collision would stop all infra dashboard updates.
+- name: Fail when two infra dashboards share a dashboard uid
+  ansible.builtin.assert:
+    that:
+      - _duplicates | length == 0
+    fail_msg: >-
+      Infra dashboards share a dashboard uid:
+      {% for uid in _duplicates %}{{ uid }} in
+      {{ _uids | selectattr('uid', 'equalto', uid) | map(attribute='src') | join(' and ') }}{{ '; ' if not loop.last else '' }}{% endfor %}.
+      Each infra dashboard needs its own uid.
+    quiet: true
+  vars:
+    _uids: >-
+      {%- set uids = [] -%}
+      {%- for target in horde_monitoring__infra_dashboard_targets -%}
+      {%-   set uid = horde_monitoring__dashboard_report[target.src].uid -%}
+      {%-   if uid -%}
+      {%-     set _ = uids.append({'src': target.src, 'uid': uid}) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ uids }}
+    _duplicates: >-
+      {%- set all_uids = _uids | map(attribute='uid') | list -%}
+      {%- set duplicates = [] -%}
+      {%- for uid in all_uids -%}
+      {%-   if all_uids.count(uid) > 1 and uid not in duplicates -%}
+      {%-     set _ = duplicates.append(uid) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ duplicates }}
+
 # --- Copy dashboards into their target directories -----------------------
 
 - name: Copy app dashboards for Org 1 (admin)
   ansible.builtin.copy:
-    src: "{{ item.path }}"
-    dest: "{{ horde_monitoring_grafana_dashboard_dir }}/app/{{ item.path | basename }}"
+    src: "{{ item }}"
+    dest: "{{ horde_monitoring_grafana_dashboard_dir }}/app/{{ item | basename }}"
     remote_src: true
     owner: "472"
     group: "472"
     mode: "0644"
     directory_mode: "0755"
   become: true
-  loop: "{{ horde_monitoring__app_dashboard_files.files }}"
+  loop: "{{ horde_monitoring__app_admin_paths }}"
   loop_control:
-    label: "{{ item.path | basename }}"
+    label: "{{ item | basename }}"
 
 - name: Copy app dashboards for Org 2 (public)
   ansible.builtin.copy:
-    src: "{{ item.path }}"
-    dest: "{{ horde_monitoring_grafana_dashboard_dir }}/app-public/{{ item.path | basename }}"
+    src: "{{ item }}"
+    dest: "{{ horde_monitoring_grafana_dashboard_dir }}/app-public/{{ item | basename }}"
     remote_src: true
     owner: "472"
     group: "472"
     mode: "0644"
     directory_mode: "0755"
   become: true
-  loop: "{{ horde_monitoring__app_dashboard_files.files }}"
+  loop: "{{ horde_monitoring__app_public_paths }}"
   loop_control:
-    label: "{{ item.path | basename }}"
+    label: "{{ item | basename }}"
+
+- name: Create infra dashboard folder directories
+  ansible.builtin.file:
+    path: "{{ horde_monitoring_grafana_dashboard_dir }}/infra/{{ item }}"
+    state: directory
+    owner: "472"
+    group: "472"
+    mode: "0755"
+  become: true
+  loop: "{{ horde_monitoring__infra_dashboard_targets | map(attribute='folder') | unique | list }}"
+  when: horde_monitoring_grafana_provision_infra_dashboards | bool
 
 - name: Copy infra dashboards for Org 1 (admin)
   ansible.builtin.copy:
-    src: "{{ item.path }}"
-    dest: "{{ horde_monitoring_grafana_dashboard_dir }}/infra/{{ item.path | basename }}"
+    src: "{{ item.src }}"
+    dest: "{{ horde_monitoring_grafana_dashboard_dir }}/infra/{{ item.dest }}"
     remote_src: true
     owner: "472"
     group: "472"
     mode: "0644"
     directory_mode: "0755"
   become: true
-  loop: "{{ horde_monitoring__infra_dashboard_files.files }}"
+  loop: "{{ horde_monitoring__infra_dashboard_targets }}"
   loop_control:
-    label: "{{ item.path | basename }}"
+    label: "{{ item.dest }}"
+  when: horde_monitoring_grafana_provision_infra_dashboards | bool
+
+# --- Prune dashboards the current release no longer ships ---------------
+# Grafana's file provisioner refuses database writes for a whole provider when a uid appears
+# under two providers ("dashboards provisioning provider has no database write permissions
+# because of duplicates"). A dashboard that moved between the app and infra sets leaves its
+# old file behind unless it is removed here, and then no dashboard of that provider updates.
+# Files are compared by their path under each provisioning directory, so a dashboard that moved
+# to another infra folder, or stopped qualifying for one org, is removed from its old place.
+
+- name: Find dashboards already in the target directories
+  ansible.builtin.find:
+    paths: "{{ horde_monitoring_grafana_dashboard_dir }}/{{ item }}"
+    patterns: "*.json"
+    recurse: true
+  register: horde_monitoring__present_dashboard_files
+  become: true
+  loop:
+    - app
+    - app-public
+    - infra
+  loop_control:
+    label: "{{ item }}"
+
+- name: Remove dashboards the release no longer provides
+  ansible.builtin.file:
+    path: "{{ item.1.path }}"
+    state: absent
+  become: true
+  loop: "{{ horde_monitoring__present_dashboard_files.results | subelements('files', skip_missing=True) }}"
+  loop_control:
+    label: "{{ item.0.item }}/{{ item.1.path | relpath(horde_monitoring_grafana_dashboard_dir ~ '/' ~ item.0.item) }}"
+  when: >-
+    (item.1.path | relpath(horde_monitoring_grafana_dashboard_dir ~ '/' ~ item.0.item))
+    not in _expected[item.0.item]
+  vars:
+    _expected:
+      app: "{{ horde_monitoring__app_admin_paths | map('basename') | list }}"
+      app-public: "{{ horde_monitoring__app_public_paths | map('basename') | list }}"
+      infra: "{{ horde_monitoring__infra_dashboard_targets | map(attribute='dest') | list }}"
+
+- name: Find leftover entries under the infra dashboard directory
+  ansible.builtin.find:
+    paths: "{{ horde_monitoring_grafana_dashboard_dir }}/infra"
+    file_type: any
+    recurse: true
+    hidden: true
+  register: horde_monitoring__infra_dashboard_entries
+  become: true
+  when: horde_monitoring_grafana_provision_infra_dashboards | bool
+
+# A directory under infra/ is removed only when it does not contain any file, so files placed
+# there by hand stay. The relpath check keeps every removal inside infra/.
+- name: Remove infra folder directories left empty
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  become: true
+  loop: >-
+    {%- set entries = horde_monitoring__infra_dashboard_entries.files -%}
+    {%- set removable = [] -%}
+    {%- for dir in entries | selectattr('isdir') | map(attribute='path') -%}
+    {%-   set rel = dir | relpath(horde_monitoring_grafana_dashboard_dir ~ '/infra') -%}
+    {%-   if rel != '.' and not rel.startswith('..')
+            and rel not in horde_monitoring__infra_dashboard_targets | map(attribute='folder')
+            and entries | selectattr('path', 'search', '^' ~ ((dir ~ '/') | regex_escape)) | rejectattr('isdir') | list | length == 0 -%}
+    {%-     set _ = removable.append(dir) -%}
+    {%-   endif -%}
+    {%- endfor -%}
+    {{ removable }}
   when: horde_monitoring_grafana_provision_infra_dashboards | bool
 
 # --- Patch datasource UIDs in each set of dashboards --------------------
 
-- name: Deploy dashboard UID patching script
-  ansible.builtin.copy:
-    src: patch_dashboard_uid.py
-    dest: /tmp/patch_dashboard_uid.py
-    mode: "0755"
-  become: true
-
 - name: Patch dashboard datasources and optional query dedupe in all sets
   ansible.builtin.command: >
     python3 /tmp/patch_dashboard_uid.py
-    "{{ horde_monitoring_grafana_dashboard_dir }}/{{ item.0 }}/{{ item.1.path | basename }}"
+    "{{ horde_monitoring_grafana_dashboard_dir }}/{{ item.0 }}"
+    "{{ item.1 }}"
     "{{ item.2 }}"
     "{{ item.3 }}"
     "{{ item.4 }}"
-    "{{ item.5 }}"
   become: true
   loop: "{{ _patch_targets }}"
   loop_control:
-    label: "{{ item.0 }}/{{ item.1.path | basename }}"
+    label: "{{ item.0 }}"
   vars:
     _dedupe_labels_csv: "{{ horde_monitoring_grafana_dashboard_dedupe_labels | join(',') }}"
+    _app_dedupe_csv: "{{ _dedupe_labels_csv if horde_monitoring_grafana_dashboard_dedupe_enabled | bool else '' }}"
     _infra_preserve_uids_csv: "{{ horde_monitoring_grafana_infra_dashboard_preserve_uids | join(',') }}"
+    # Org 2 dashboards are patched without a preserve list: every Prometheus reference becomes
+    # mimir-public, the only Prometheus datasource in that org. References to admin-only uids
+    # were excluded before the copy, so this rewrite does not hide one.
     _patch_targets: >-
-      {{
-        (horde_monitoring__app_dashboard_files.files | product(['app']) | map('reverse') | map('list')
-         | product([[
-             'mimir-app',
-             horde_monitoring_application_datasource_name,
-             (_dedupe_labels_csv if horde_monitoring_grafana_dashboard_dedupe_enabled | bool else ''),
-             ''
-           ]])
-         | map('flatten') | list)
-        +
-        (horde_monitoring__app_dashboard_files.files | product(['app-public']) | map('reverse') | map('list')
-         | product([[
-             'mimir-public',
-             horde_monitoring_public_datasource_name,
-             (_dedupe_labels_csv if horde_monitoring_grafana_dashboard_dedupe_enabled | bool else ''),
-             ''
-           ]])
-         | map('flatten') | list)
-        +
-        (horde_monitoring__infra_dashboard_files.files | product(['infra']) | map('reverse') | map('list')
-         | product([['mimir-infra', horde_monitoring_infrastructure_datasource_name, '', _infra_preserve_uids_csv]])
-         | map('flatten') | list)
-      }}
+      {%- set targets = [] -%}
+      {%- for path in horde_monitoring__app_admin_paths -%}
+      {%-   set _ = targets.append(['app/' ~ (path | basename), 'mimir-app',
+                                    horde_monitoring_application_datasource_name, _app_dedupe_csv, '']) -%}
+      {%- endfor -%}
+      {%- for path in horde_monitoring__app_public_paths -%}
+      {%-   set _ = targets.append(['app-public/' ~ (path | basename), 'mimir-public',
+                                    horde_monitoring_public_datasource_name, _app_dedupe_csv, '']) -%}
+      {%- endfor -%}
+      {%- for target in horde_monitoring__infra_dashboard_targets -%}
+      {%-   set _ = targets.append(['infra/' ~ target.dest, 'mimir-infra',
+                                    horde_monitoring_infrastructure_datasource_name, '', _infra_preserve_uids_csv]) -%}
+      {%- endfor -%}
+      {{ targets }}
   changed_when: false
 
-- name: Remove temporary patching script
+- name: Remove temporary dashboard helper scripts
   ansible.builtin.file:
-    path: /tmp/patch_dashboard_uid.py
+    path: "/tmp/{{ item }}"
     state: absent
   become: true
+  loop:
+    - inspect_dashboards.py
+    - patch_dashboard_uid.py
 
 # ── cleanup: remove source-mode-specific temp files ─────────
 

@@ -130,7 +130,7 @@ print_banner() {
   info "  HTTP  →  http://localhost:${TEMPO_OTLP_HTTP_PORT}"
   echo ""
   info "Dashboards are provisioned from horde-exporters."
-  info "  Org 1 (admin): 'AI Horde' + 'Infrastructure' folders"
+  info "  Org 1 (admin): 'AI Horde' folder + one folder per infra dashboard group"
   info "  Org 2 (public): anonymous Viewer access, limited queries"
   echo ""
   info "Live data pipeline:"

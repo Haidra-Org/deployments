@@ -230,8 +230,45 @@ To add custom dashboards, place JSON files in `grafana_dashboard_dir`
 
 ### Public-org dashboard convention
 
-Dashboards in the `horde-exporters/dashboards` directory are only included in the non-public Grafana org by default. AI-Horde application dashbaords
-from the `ai-horde-stats-exporter` package are included in both orgs by default. 
+Dashboards in the `horde-exporters/dashboards` directory (the infra set) are
+only provisioned to the admin org (Org 1). AI-Horde application dashboards from
+the `ai-horde-stats-exporter` package (the app set) are routed by file name:
+
+- Org 1 gets every app dashboard except files ending `-public.json`. They go
+  to the `AI Horde` folder.
+- The public org (Org 2) gets every `<stem>-public.json` file, plus each bare
+  `<stem>.json` file without a `-public.json` sibling. Org 2 does not get both
+  versions of one dashboard.
+- A public candidate that references a datasource uid from
+  `horde_monitoring_grafana_admin_only_datasource_uids` (the Org 1
+  datasources) is not provisioned to Org 2. The role prints a warning that
+  lists those files. Ship a `-public.json` variant without those panels.
+  Template variables such as `${datasource}` and `-- Grafana --` are allowed.
+
+A dashboard that stops qualifying for an org is removed from that org's
+provisioning directory on the next run.
+
+### Infra dashboard folders
+
+The infra provider uses Grafana's `foldersFromFilesStructure`, so each
+directory under `<horde_monitoring_grafana_dashboard_dir>/infra/` is one Grafana folder. The
+role places each infra dashboard in `infra/<folder title>/`. The folder title
+comes from the dashboard's source subdirectory through
+`horde_monitoring_grafana_infra_folder_titles`, and several subdirectories may
+share one title (`node_exporter` and `pm2` both go to `Hosts`). A subdirectory
+without an entry gets its name with `_` and `-` replaced by spaces, in title
+case. Files directly in the source root go to
+`horde_monitoring_grafana_infra_root_folder_title` (default `Infrastructure`)
+because Grafana would put them in the General folder.
+
+The role fails before copying when two infra dashboards would land at the same
+path or share a dashboard uid. Grafana refuses database writes for every
+dashboard of a provider with duplicate uids.
+
+Release tarballs from horde-exporters before the folder layout put every infra
+dashboard directly in `infra/`, so with those releases all infra dashboards go
+to the root fallback folder. Folders from an older layout may stay in Grafana
+after their dashboards move. Remove empty ones in the UI.
 
 
 ### Operations Overview dashboard
