@@ -229,6 +229,7 @@
           - "'logs    = [otelcol.exporter.loki.otlp_logs.input]' in (horde_alloy_config.content | b64decode)"
           - "'otelcol.exporter.loki \"otlp_logs\"' in (horde_alloy_config.content | b64decode)"
           - "'loki.process \"otlp_logs\"' in (horde_alloy_config.content | b64decode)"
+          - "'values = [\"instance\", \"job\", \"exporter\"]' in (horde_alloy_config.content | b64decode)"
           - "'loki.write \"loki_otlp\"' in (horde_alloy_config.content | b64decode)"
           - "'test-logs-tenant' in (horde_alloy_config.content | b64decode)"
         fail_msg: "With horde_alloy_forward_otlp_logs, OTLP log records must reach a Loki writer for their tenant"

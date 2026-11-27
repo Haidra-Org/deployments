@@ -698,8 +698,9 @@ otelcol.processor.batch "default" {
 
 // ---------------------------------------------------------------------------
 // OTLP log records → Loki. Each record becomes one JSON line holding its body,
-// attributes and resource attributes. Only `source` and `service_name` become
-// stream labels, so record attributes (ids and the like) stay out of the index.
+// attributes and resource attributes. The stream labels are `source`,
+// `service_name`, `level` and the writer's host labels, so record attributes
+// (ids and the like) stay out of the index.
 // ---------------------------------------------------------------------------
 otelcol.exporter.loki "otlp_logs" {
   forward_to = [loki.process.otlp_logs.receiver]
@@ -722,6 +723,13 @@ loki.process "otlp_logs" {
     values = {
       "service_name" = "service_name",
     }
+  }
+
+  // otelcol.exporter.loki sets `instance` from service.instance.id, which is new for
+  // every app process, and adds `job` and `exporter`. Dropping them lets the writer's
+  // host `instance` label apply, and a process restart does not start new streams.
+  stage.label_drop {
+    values = ["instance", "job", "exporter"]
   }
 
   forward_to = [{{ _otlp_logs_writer }}]
