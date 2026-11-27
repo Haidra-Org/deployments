@@ -33,6 +33,23 @@
       Override it in your inventory or vault.
   when: horde_alloy_basic_auth_username | length > 0
 
+- name: Check the OTLP log forwarding prerequisites
+  ansible.builtin.assert:
+    that:
+      - horde_alloy_collect_traces | bool
+      - horde_alloy_loki_endpoint | length > 0
+      - >-
+        (horde_alloy_otlp_logs_allow_any_interface | bool)
+        or horde_alloy_otlp_listen_address not in ['0.0.0.0', '::', '[::]', '']
+    fail_msg: >-
+      horde_alloy_forward_otlp_logs needs the OTLP receiver (horde_alloy_collect_traces: true),
+      a Loki endpoint (horde_alloy_loki_endpoint) and a receiver on a local address. The
+      receiver does not authenticate senders. It listens on '{{ horde_alloy_otlp_listen_address }}',
+      and anyone who can reach that address could write into Loki. Bind it to a local address,
+      or set horde_alloy_otlp_logs_allow_any_interface when a firewall blocks the OTLP ports.
+    quiet: true
+  when: horde_alloy_forward_otlp_logs | bool
+
 - name: Install Grafana Alloy
   ansible.builtin.include_tasks: install.yml
 

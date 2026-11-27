@@ -138,6 +138,9 @@ complete example playbook.
 | `horde_alloy_forward_otlp_metrics` | `true`                 | Forward OTLP metrics to Mimir via OTLP HTTP endpoint                                                                     |
 | `horde_alloy_mimir_otlp_endpoint`  | `""`                   | Mimir OTLP ingest endpoint (required when `horde_alloy_forward_otlp_metrics: true`; e.g. `https://mimir.example.com/otlp`) |
 | `horde_alloy_otlp_metrics_tenant_id` | `ai-horde-telemetry` | Mimir tenant for OTLP-sourced metrics; defaults to the dedicated telemetry tenant with short retention (3d) to contain high-churn derived metric cardinality |
+| `horde_alloy_forward_otlp_logs` | `false` | Forward OTLP log records to Loki. Each record becomes one JSON line with `source="otlp"` and `service_name` labels. Needs the OTLP receiver and `horde_alloy_loki_endpoint`. The role refuses it while the receiver listens on every interface, because the receiver does not authenticate senders |
+| `horde_alloy_otlp_logs_tenant_id` | `""` | Loki tenant for OTLP log records; empty means `horde_alloy_tenant_id`. A tenant that matches the host or Docker log tenant reuses that writer |
+| `horde_alloy_otlp_logs_allow_any_interface` | `false` | Allow OTLP log forwarding with the receiver on `0.0.0.0`, only behind a firewall that blocks the OTLP ports |
 | `horde_alloy_otlp_metric_resource_label_attributes` | `[]` | Low-cardinality OTLP resource attributes to copy into metric labels before export, as `{ resource_attribute, label }` items |
 
 ### Trace Filtering and Sampling

@@ -8,6 +8,7 @@
 //   Logs:    loki.source.journal / loki.source.file / loki.source.docker → loki.write (Loki)
 //   Traces:  otelcol.receiver.otlp → otelcol.processor.batch → otelcol.exporter.otlphttp (Tempo)
 //   OTLP Metrics: otelcol.receiver.otlp → otelcol.processor.batch → otelcol.exporter.prometheus → prometheus.remote_write (Mimir)
+//   OTLP Logs (optional): otelcol.receiver.otlp → otelcol.processor.batch → otelcol.exporter.loki → loki.process → loki.write (Loki)
 
 logging {
   level = {{ horde_alloy_log_level | to_json }}
@@ -556,7 +557,7 @@ pyroscope.write "central" {
 
 {% endif %}
 // ============================================================================
-// OTLP PIPELINE (traces + metrics from instrumented applications)
+// OTLP PIPELINE (traces, metrics and optional logs from instrumented applications)
 // ============================================================================
 {% if horde_alloy_collect_traces | bool %}
 
@@ -572,6 +573,9 @@ otelcol.receiver.otlp "local" {
   output {
 {% if horde_alloy_forward_otlp_metrics | bool %}
     metrics = [otelcol.processor.batch.default.input]
+{% endif %}
+{% if horde_alloy_forward_otlp_logs | bool %}
+    logs    = [otelcol.processor.batch.default.input]
 {% endif %}
 {% if horde_alloy_trace_filter_enabled | bool %}
     traces  = [otelcol.processor.filter.traces.input]
@@ -674,8 +678,84 @@ otelcol.processor.batch "default" {
 {% endif %}
 {% endif %}
     traces  = [otelcol.exporter.otlphttp.tempo.input]
+{% if horde_alloy_forward_otlp_logs | bool %}
+    logs    = [otelcol.exporter.loki.otlp_logs.input]
+{% endif %}
   }
 }
+{% if horde_alloy_forward_otlp_logs | bool %}
+{% set _otlp_logs_tenant_id = horde_alloy_otlp_logs_tenant_id | default('', true) or horde_alloy_tenant_id %}
+{% set _docker_logs_tenant_id = horde_alloy_docker_logs_tenant_id | default('', true) %}
+{% set _docker_logs_use_separate_writer = (horde_alloy_collect_docker_logs | bool) and (_docker_logs_tenant_id | length > 0) and (_docker_logs_tenant_id != horde_alloy_tenant_id) %}
+{# The shared writers exist only while log collection is on (see the log pipeline above). #}
+{% if (horde_alloy_collect_logs | bool) and _otlp_logs_tenant_id == horde_alloy_tenant_id %}
+{% set _otlp_logs_writer = 'loki.write.loki.receiver' %}
+{% elif (horde_alloy_collect_logs | bool) and _docker_logs_use_separate_writer and _otlp_logs_tenant_id == _docker_logs_tenant_id %}
+{% set _otlp_logs_writer = 'loki.write.loki_docker.receiver' %}
+{% else %}
+{% set _otlp_logs_writer = 'loki.write.loki_otlp.receiver' %}
+{% endif %}
+
+// ---------------------------------------------------------------------------
+// OTLP log records → Loki. Each record becomes one JSON line holding its body,
+// attributes and resource attributes. Only `source` and `service_name` become
+// stream labels, so record attributes (ids and the like) stay out of the index.
+// ---------------------------------------------------------------------------
+otelcol.exporter.loki "otlp_logs" {
+  forward_to = [loki.process.otlp_logs.receiver]
+}
+
+loki.process "otlp_logs" {
+  stage.static_labels {
+    values = {
+      "source" = "otlp",
+    }
+  }
+
+  stage.json {
+    expressions = {
+      "service_name" = "resources.\"service.name\"",
+    }
+  }
+
+  stage.labels {
+    values = {
+      "service_name" = "service_name",
+    }
+  }
+
+  forward_to = [{{ _otlp_logs_writer }}]
+}
+{% if _otlp_logs_writer == 'loki.write.loki_otlp.receiver' %}
+
+loki.write "loki_otlp" {
+  endpoint {
+    url       = {{ horde_alloy_loki_endpoint | to_json }}
+    tenant_id = {{ _otlp_logs_tenant_id | to_json }}
+
+{% if horde_alloy_basic_auth_username %}
+    basic_auth {
+      username = {{ horde_alloy_basic_auth_username | to_json }}
+      password = {{ horde_alloy_basic_auth_password | to_json }}
+    }
+{% endif %}
+
+{% if horde_alloy_tls_ca_cert %}
+    tls_config {
+      ca_file = "{{ horde_alloy_config_dir }}/ca.crt"
+    }
+{% endif %}
+  }
+
+  external_labels = {
+    "instance" = {{ horde_alloy_instance_label | to_json }},
+{% for k, v in horde_alloy_log_labels.items() %}
+    {{ k | to_json }} = {{ v | to_json }},
+{% endfor %}
+  }
+}
+{% endif %}
+{% endif %}
 
 {% if horde_alloy_forward_otlp_metrics | bool %}
 {% if horde_alloy_otlp_metric_resource_label_attributes | default([]) | length > 0 %}

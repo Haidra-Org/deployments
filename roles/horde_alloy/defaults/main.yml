@@ -165,6 +165,18 @@ horde_alloy_otlp_metrics_tenant_id: "ai-horde-telemetry"
 #   { resource_attribute: "deployment.environment.name", label: "deployment_environment_name" }
 horde_alloy_otlp_metric_resource_label_attributes: []
 
+# Forward OTLP log records from instrumented apps to Loki. Reuses the same OTLP
+# receiver, so it requires horde_alloy_collect_traces: true. Off by default: the
+# receiver does not authenticate senders, so any process that can reach it can
+# write log lines into this tenant. The role refuses to enable it while the OTLP
+# receiver listens on every interface, unless
+# horde_alloy_otlp_logs_allow_any_interface is set (only behind a firewall that
+# blocks the OTLP ports).
+horde_alloy_forward_otlp_logs: false
+# Loki tenant for OTLP log records. Empty means horde_alloy_tenant_id.
+horde_alloy_otlp_logs_tenant_id: ""
+horde_alloy_otlp_logs_allow_any_interface: false
+
 # Address the local, unauthenticated receivers (OTLP gRPC/HTTP and the Pyroscope
 # receiver below) bind to. Anything that can reach them can write into the central
 # Mimir/Tempo/Pyroscope under this host's tenants, so they must not listen on a

@@ -29,6 +29,8 @@
     horde_alloy_otlp_metric_resource_label_attributes:
       - { resource_attribute: "deployment.environment.name", label: "deployment_environment_name" }
       - { resource_attribute: "host.name", label: "host_name" }
+    horde_alloy_forward_otlp_logs: true
+    horde_alloy_otlp_logs_tenant_id: "test-logs-tenant"
     horde_alloy_trace_batch_timeout: "5s"
     horde_alloy_trace_batch_size: 8192
     horde_alloy_mimir_endpoint: "https://mimir.test.local/api/v1/push"
@@ -220,6 +222,17 @@
           - "'4318' in (horde_alloy_config.content | b64decode)"
         fail_msg: "Alloy config must contain trace pipeline with OTLP receiver and Tempo exporter"
 
+    - name: Assert OTLP log pipeline writes to its own tenant
+      ansible.builtin.assert:
+        that:
+          - "'logs    = [otelcol.processor.batch.default.input]' in (horde_alloy_config.content | b64decode)"
+          - "'logs    = [otelcol.exporter.loki.otlp_logs.input]' in (horde_alloy_config.content | b64decode)"
+          - "'otelcol.exporter.loki \"otlp_logs\"' in (horde_alloy_config.content | b64decode)"
+          - "'loki.process \"otlp_logs\"' in (horde_alloy_config.content | b64decode)"
+          - "'loki.write \"loki_otlp\"' in (horde_alloy_config.content | b64decode)"
+          - "'test-logs-tenant' in (horde_alloy_config.content | b64decode)"
+        fail_msg: "With horde_alloy_forward_otlp_logs, OTLP log records must reach a Loki writer for their tenant"
+
     - name: Assert external labels are present
       ansible.builtin.assert:
         that:
@@ -362,6 +375,7 @@
           - '''loki.write "loki"'' not in (horde_alloy_metrics_only.content | b64decode)'
           - '''otelcol.receiver.otlp "local"'' not in (horde_alloy_metrics_only.content | b64decode)'
           - '''otelcol.exporter.otlphttp "tempo"'' not in (horde_alloy_metrics_only.content | b64decode)'
+          - '''otelcol.exporter.loki "otlp_logs"'' not in (horde_alloy_metrics_only.content | b64decode)'
         fail_msg: "Log and trace pipelines should not appear when disabled"
 
     - name: Assert no basic_auth block when username is empty
